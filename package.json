@@ -129,16 +129,16 @@
     "gen": "bun scripts/gen.ts"
   },
   "dependencies": {
-    "basic-ftp": "^6.2.3",
-    "cac": "^7.1.0",
-    "fast-xml-parser": "^5.11.2",
+    "basic-ftp": "^6.2.6",
+    "cac": "^7.1.1",
+    "fast-xml-parser": "^5.12.1",
     "jsonc-parser": "^3.3.1",
-    "suncalc": "^2.1.1",
-    "undici": "^8.12.3",
+    "suncalc": "^2.1.4",
+    "undici": "^8.14.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.4.5",
     "mitata": "^1.0.34",
     "typescript": "^7.0.2"
   }
