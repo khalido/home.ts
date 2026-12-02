@@ -1,6 +1,6 @@
 # Matter
 
-Not built. It waits for the first Matter device worth reading, a temperature sensor most likely. When it comes, the plan is a `matter` connector that talks WebSocket to a Matter server on the Pi, with Google Home staying the main controller. This page holds what we found, so the next session starts from it.
+Not built ([#4](https://github.com/khalido/home.ts/issues/4)). The first device is a Tapo L535E colour bulb, Matter over Wi-Fi (KO, 2026-12). When it comes, the plan is a `matter` connector that talks WebSocket to a Matter server on the Pi, with Google Home staying the main controller. This page holds what we found, so the next session starts from it.
 
 ## The words
 
@@ -30,6 +30,30 @@ Being on the LAN is not enough. A new device carries a setup code (a QR code or 
 
 The Hue bridge can expose its lights over Matter. Don't use it: Home Assistant advises against it too, since the native Hue API (the hue connector) does more.
 
+## The server's WebSocket API
+
+From matterjs-server's `docs/websockets_api.md` and `docs/cli.md` on main, read 2026-12-03 (npm `matter-server` 1.6.1). Not yet run against a device.
+
+- **Connection:** `ws://host:5580/ws`, JSON text frames. The server first sends `server_info` (`fabric_id`, `schema_version` 15, `wifi_credentials_set`, `bluetooth_enabled`, …).
+- **Request:** `{ message_id, command, args }`. **Reply:** `{ message_id, result }` or `{ message_id, error_code, details, reason? }`. Codes: 0 unknown, 1 commission failed, 2 interview failed, 3 node not ready, 4 not resolving, 5 no such node, 7 SDK error, 8 invalid arguments, 9 invalid command. A commissioning `reason` is `not-discovered`, `passcode-mismatch`, `invalid-payload`, `attestation-rejected`, `timeout` or `other`.
+- **Big numbers:** node and fabric ids can pass 2^53 and come as bare JSON numbers, so parse with a bigint-safe parser. The repo's `@matter-server/ws-client` package already does.
+- **Commands we need:** `start_listening` (returns every node; events follow on that connection; send it again after each reconnect), `commission_with_code { code, network_only: true }` (an `MT:` QR string or the 11-digit manual code; `network_only` because a shared device is already on the network, no Bluetooth), `device_command { node_id, endpoint_id, cluster_id, command_name, payload }`, `read_attribute { node_id, attribute_path }`, `remove_node`. The server subscribes to every node itself; `subscribe_attribute` is refused.
+- **Events:** `{ event, data }`. `attribute_updated` is `[node_id, "endpoint/cluster/attribute", value]`; `node_added` and `node_updated` carry the whole node; `node_removed` the id. A node going offline or back is `node_updated` with `available`. After a server restart a node is unavailable until it first reports, and that report comes as `node_updated`, not `attribute_updated`.
+- **Attributes** are keyed `"endpoint/cluster/attribute"` in decimal, as `"1/6/0"`.
+
+| Cluster             | Attributes                                                                                       | Commands                                                                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OnOff 6             | 0 OnOff                                                                                          | `on`, `off`, `toggle`, payload `{}`                                                                                                                                                                       |
+| LevelControl 8      | 0 CurrentLevel (1–254)                                                                           | `moveToLevelWithOnOff { level, transitionTime }`                                                                                                                                                          |
+| ColorControl 768    | 0 CurrentHue, 1 CurrentSaturation, 3 CurrentX, 4 CurrentY, 7 ColorTemperatureMireds, 8 ColorMode | `moveToHueAndSaturation { hue, saturation, transitionTime, optionsMask: 0, optionsOverride: 0 }`, `moveToColorTemperature { colorTemperatureMireds, transitionTime, optionsMask: 0, optionsOverride: 0 }` |
+| BasicInformation 40 | 1 VendorName, 3 ProductName, 5 NodeLabel, 15 SerialNumber, 18 UniqueID                           | none                                                                                                                                                                                                      |
+
+Command and payload names are camelCased by the server. The attribute ids for ColorControl and BasicInformation are the Matter spec's, unverified against a device.
+
+- **CLI:** `npx matter-server --port 5580 --storage-path <dir> --listen-address 127.0.0.1`. The default binds every interface and there is no auth, so the listen address is not optional. Bluetooth stays off unless `--bluetooth-adapter` or `--ble-proxy` is given. `--primary-interface` names the interface for mDNS.
+- **Sharing from Google Home:** the bulb's settings, Linked Matter apps & services, Link apps & services, which shows a pairing code. How long it lasts is unverified (sources say 3 to 15 minutes): keep the screen open while the server commissions.
+- **Tapo reports, community only:** slow level transitions on Matter Wi-Fi bulbs ([home-assistant/core#113775](https://github.com/home-assistant/core/issues/113775)); commissioning failures, one fixed by turning off 5 GHz; a bulb dropping offline. None found in the matter.js trackers.
+
 ## Network
 
 From Home Assistant's notes, which hold for any controller:
@@ -41,10 +65,10 @@ From Home Assistant's notes, which hold for any controller:
 
 ## First steps
 
-1. Buy one Thread sensor (an IKEA TIMMERFLOTTE: see [devices.md](devices.md)) and pair it in Google Home.
-2. On the Pi: `npx matter-server --storage-path ~/.local/state/matter`. Check that IPv6 is on.
-3. Share the sensor from Google Home with a one-time code; commission it through the server's WebSocket API with a throwaway script.
-4. Read temperature and humidity; restart the server and read again (keys and node ids survive).
+1. Pair the Tapo bulb in Google Home.
+2. On the Pi: `npx matter-server --storage-path ~/.local/state/matter --listen-address 127.0.0.1`, under Bun first, Node if that fails. Check that IPv6 is on.
+3. Share the bulb from Google Home with a one-time code; commission it through the server's WebSocket API with a throwaway script.
+4. Read and switch it; restart the server and read again (keys and node ids survive).
 5. Then decide the connector: its state is per-device attributes by Matter device type, `iot_class` `local_push`.
 
 ## Sources
